@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RK3588 与 FPGA · PCIe DMA 两段耗时</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#e9f5fb;background:#061723;font:16px/1.6 "Microsoft YaHei",system-ui,sans-serif}main{width:min(100%,1360px);margin:auto;container-type:inline-size}#plot{position:relative;aspect-ratio:16/9;background:radial-gradient(ellipse at top right,#17394b,#0a202f 50%,#0a1a29 98%);padding:4.5cqw 6cqw;overflow:hidden}
+header,.key,.row,nav{display:flex;align-items:center;gap:1.5cqw}
+header{font:600 2.15cqw Arial,sans-serif;color:#a1e8de;letter-spacing:.09em;justify-content:space-between}
+header b{letter-spacing:.04em;color:#bfccdb;font-weight:400}
+h1{margin:3.55cqw 0 1.65cqw;font-size:4.5cqw;line-height:1.18;letter-spacing:-.07cqw}h1 span{color:#f9bf65}
+.key{font-size:1.78cqw;color:#cadae5;gap:3.4cqw;border-top:1px solid #416073;padding-top:2cqw;margin:2.2cqw 0 2.35cqw}
+.key i{display:inline-block;background:#52d4c1;width:1.25cqw;height:1.25cqw;margin-right:.65cqw}.key span:nth-child(2) i{background:#f9bf65}.key small{margin-left:auto;font-size:1.65cqw}
+.row{font:600 2.38cqw/1.4 Arial,sans-serif;margin-bottom:2.2cqw;font-variant-numeric:tabular-nums}.row b{width:10.5cqw;font-weight:600}.row strong{width:11.5cqw;text-align:right}.track{display:flex;height:5.1cqw;flex:1;background:#203849;border-radius:.45cqw;overflow:hidden}.track span{display:grid;place-items:center;color:#072432;font-size:2.05cqw;background:#52d4c1;white-space:nowrap;overflow:hidden}.track span+span{background:#f9bf65}
+footer{position:absolute;left:6cqw;right:6cqw;bottom:3.8cqw;border-top:1px solid #416073;padding-top:1.65cqw;display:flex;justify-content:space-between;color:#c1d1db;font-size:1.72cqw}
+nav{margin:24px 5%;gap:10px;flex-wrap:wrap}button{color:#d9f2f1;border:1px solid #589397;border-radius:6px;background:transparent;font:600 16px Arial,sans-serif;padding:.6em .9em;cursor:pointer}button[aria-pressed=true]{color:#08272b;background:#62dec1}
+article{margin:0 5% 5%;max-width:880px}p{color:#bed1dc}#explain{color:#e9f5fb;font-size:18px}a{color:#9defdf}
+</style></head><body><main>
+<section id="plot" aria-label="两组 Gen2 链路的应用平均耗时分解">
+<header>RK3588 + FPGA <b>RT-Thread　/　PCIe Gen2</b></header>
+<h1 id="headline"></h1>
+<div class="key"><span><i></i>触发至驱动校验完成</span><span><i></i>线程通知与再次校验</span><small>平均耗时　µs</small></div>
+<div id="bars"></div>
+<footer><span id="size"></span><span>单帧轮询　/　缓存区显式同步</span></footer>
+</section>
+<nav aria-label="选择帧长">每帧数据量</nav>
+<article>
+<p id="explain" aria-live="polite"></p>
+<p>两段共用同一缓冲区。第一段包含触发、等待 DMA 完成、缓存维护和驱动校验。第二段是应用均值减去驱动均值，包含信号量通知、线程调度和第二次逐字比较。各项先计算，展示时保留三位小数。每次切换帧长都会按该帧长重新选用同一组刻度。</p>
+<p>每轮每档 10,000 帧。×4 取一轮，×1 取三轮均值的算术平均。两批测试跨日，×4 未记录生效 MPS，无法把差异全部归因于带宽。图中时间不包含触发前的缓冲区准备和描述符配置。</p>
+<p><a href="means.csv">下载各轮均值</a>　·　<a href="timing.py">查看复算脚本</a></p>
+</article>
+</main><script>
+const samples={"64":{"1":[[5130,5789],[5131,5790],[5130,5789]],"4":[[4864,5524]]},"256":{"1":[[6169,7172],[6170,7174],[6163,7163]],"4":[[5576,6579]]},"1024":{"1":[[16951,19320],[16957,19327],[16926,19296]],"4":[[14920,17294]]},"4096":{"1":[[28277,36124],[28279,36126],[28268,36115]],"4":[[20858,28723]]},"16384":{"1":[[79803,109647],[79807,109654],[79815,109662]],"4":[[51497,81381]]}};
+const label=n=>n<1024?n+' B':n/1024+' KiB';
+const f=v=>v.toFixed(3);
+function mean(n,w){
+ const r=samples[n][w];
+ const avg=i=>r.reduce((a,v)=>a+v[i],0)/r.length/1000;
+ return [avg(0),avg(1)-avg(0),avg(1)]
+}
+function refresh(n){
+ const [d,g,a]=mean(n,4), [u,v,z]=mean(n,1);
+ document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.value)===n)));
+ document.querySelector('#headline').innerHTML=n===16384?'PCIe DMA 实测，<span>30 µs</span> 花在哪？':'PCIe DMA 实测，<span>'+label(n)+'</span> 一帧';
+ document.querySelector('#size').textContent=label(n)+' / 帧　·　'+(((z/a)-1)*100).toFixed(1)+'% 增幅（×1 相对 ×4）';
+ document.querySelector('#bars').innerHTML=[4,1].map(w=>{
+ const [x,y,t]=mean(n,w);
+ return '<div class="row"><b>Gen2 ×'+w+'</b><div class="track"><span style="width:'+100*x/z+'%">'+f(x)+'</span><span style="width:'+100*y/z+'%">'+(y/z>0.108?f(y):'')+'</span></div><strong>'+f(t)+'</strong></div>'
+ }).join('');
+ document.querySelector('#explain').textContent=label(n)+' 的后半段平均耗时在 ×4 下为 '+f(g)+' µs，在 ×1 下为 '+f(v)+' µs。链路从 ×4 降到 ×1，应用平均耗时增加 '+f(z-a)+' µs，其中驱动完成前的增量为 '+f(u-d)+' µs。'
+}
+for(const s of Object.keys(samples)){let b=document.createElement('button');b.value=s;b.textContent=label(+s);b.onclick=()=>refresh(+s);document.querySelector('nav').appendChild(b)}
+refresh(16384);
+</script></body></html>
